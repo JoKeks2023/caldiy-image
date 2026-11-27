@@ -1,0 +1,55 @@
+name: Build Cal.diy image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag of calcom/cal.diy to build (e.g. v6.2.0)"
+        required: true
+        default: "v6.2.0"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      # Ephemeral DB, only for the build step (the app build needs a reachable DB).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: build
+          POSTGRES_PASSWORD: build-only
+          POSTGRES_DB: calendso
+        ports: ["5432:5432"]
+    steps:
+      - name: Checkout official Cal.diy (unmodified)
+        uses: actions/checkout@v4
+        with:
+          repository: calcom/cal.diy
+          ref: ${{ inputs.ref }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push (no real secrets, URL is replaced at container start)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          network: host
+          build-args: |
+            DATABASE_URL=postgresql://build:build-only@localhost:5432/calendso
+            CALCOM_TELEMETRY_DISABLED=1
+            MAX_OLD_SPACE_SIZE=6144
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/cal.diy:${{ inputs.ref }}
